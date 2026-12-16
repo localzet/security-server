@@ -1,3 +1,4 @@
+mod network;
 mod processes;
 mod resources;
 
@@ -54,6 +55,7 @@ fn reply(line: &[u8], started: Instant) -> Option<Value> {
         p.as_object().is_some_and(|o| o.is_empty()) || p.as_array().is_some_and(|a| a.is_empty())
     });
     let result = match method {
+        Some("network.summary") if no_args => network::snapshot(),
         Some("system.resources") if no_args => resources::snapshot(),
         Some("system.status") if no_args => json!({
             "version": env!("CARGO_PKG_VERSION"),
@@ -80,7 +82,7 @@ fn reply(line: &[u8], started: Instant) -> Option<Value> {
             }
             Err(_) => return Some(error(id, -32001, "Снимок процессов недоступен")),
         },
-        Some("system.resources" | "system.status" | "process.list") => {
+        Some("system.resources" | "system.status" | "process.list" | "network.summary") => {
             return Some(error(id, -32602, "Метод не принимает параметры"));
         }
         _ => return Some(error(id, -32601, "Метод не найден")),

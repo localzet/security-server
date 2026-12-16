@@ -10,3 +10,24 @@ jobs:
       - run: cargo test --locked --all-targets
       - run: cargo build --locked --release
       - run: python3 tests/socket_smoke.py target/release/lsecd
+  deb:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: debian
+            image: rust:1-bookworm
+          - distro: ubuntu
+            image: ubuntu:24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - if: matrix.distro == 'ubuntu'
+        run: cargo build --locked --release
+      - run: |
+          docker run --rm --cpus=1 --memory=1g --memory-swap=1g --pids-limit=128 \
+            -v "$PWD:/src:ro" -w /src ${{ matrix.image }} \
+            bash tests/deb-container.sh ${{ matrix.distro }}
