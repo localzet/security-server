@@ -1,4 +1,5 @@
 mod network;
+mod observation;
 mod processes;
 mod resources;
 
@@ -55,6 +56,7 @@ fn reply(line: &[u8], started: Instant) -> Option<Value> {
         p.as_object().is_some_and(|o| o.is_empty()) || p.as_array().is_some_and(|a| a.is_empty())
     });
     let result = match method {
+        Some("observation.summary") if no_args => observation::summary(),
         Some("network.summary") if no_args => network::snapshot(),
         Some("system.resources") if no_args => resources::snapshot(),
         Some("system.status") if no_args => json!({
@@ -82,7 +84,13 @@ fn reply(line: &[u8], started: Instant) -> Option<Value> {
             }
             Err(_) => return Some(error(id, -32001, "Снимок процессов недоступен")),
         },
-        Some("system.resources" | "system.status" | "process.list" | "network.summary") => {
+        Some(
+            "system.resources"
+            | "system.status"
+            | "process.list"
+            | "network.summary"
+            | "observation.summary",
+        ) => {
             return Some(error(id, -32602, "Метод не принимает параметры"));
         }
         _ => return Some(error(id, -32601, "Метод не найден")),
@@ -197,6 +205,7 @@ fn main() -> io::Result<()> {
     let listener = UnixListener::bind(path)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     let started = Instant::now();
+    observation::start();
     let active = Arc::new(AtomicUsize::new(0));
     for incoming in listener.incoming() {
         match incoming {

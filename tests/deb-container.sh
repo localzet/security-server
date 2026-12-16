@@ -27,6 +27,7 @@ cmp packaging/systemd/lsecd.service /usr/lib/systemd/system/lsecd.service
 test ! -e /run/lsec
 if systemctl is-enabled --quiet lsecd.service; then exit 1; fi
 timeout 30 python3 -I tests/socket_smoke.py /usr/sbin/lsecd
+timeout 45 python3 -I tests/observation_smoke.py /usr/sbin/lsecd
 dpkg --purge lsecd-internal
 test ! -e /usr/sbin/lsecd
 test ! -e /usr/lib/systemd/system/lsecd.service

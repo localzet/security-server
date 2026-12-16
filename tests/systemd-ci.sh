@@ -2,8 +2,9 @@
 # Только для одноразовой ВМ GitHub Actions с systemd.
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
-for path in /run/lsec /usr/sbin/lsecd /usr/lib/systemd/system/lsecd.service; do
-    [[ ! -e $path && ! -L $path ]]
+for path in /run/lsec /var/lib/lsec /var/lib/private/lsec /usr/sbin/lsecd /usr/lib/systemd/system/lsecd.service; do
+    sudo test ! -e "$path"
+    sudo test ! -L "$path"
 done
 if getent passwd lsecd || dpkg-query -W lsecd-internal; then exit 1; fi
 deb="$RUNNER_TEMP/lsecd-internal.deb"
@@ -21,11 +22,15 @@ test "$(systemctl is-enabled lsecd.service || true)" = disabled
 test "$(systemctl is-active lsecd.service || true)" = inactive
 test ! -e /run/lsec
 last=0
+samples=0
 for action in start restart; do
     sudo systemctl "$action" lsecd.service
     pid=$(systemctl show -p MainPID --value lsecd.service)
     (( pid > 1 && pid != last ))
     last=$pid
+    samples=$((samples+1))
+    sudo python3 -I tests/observation_smoke.py --systemd "$samples"
+    test "$(sudo stat -c %a /var/lib/lsec/observations.db)" = 600
     sudo python3 -I - <<'PY'
 import json
 import socket
@@ -48,6 +53,11 @@ PY
     test "$(stat -c %a /run/lsec)" = 700
     systemctl show lsecd.service -p CPUUsageNSec -p MemoryCurrent -p MemoryPeak -p TasksCurrent
 done
+sudo systemctl stop lsecd.service
+sudo test -f /var/lib/lsec/observations.db
+# Явная очистка тестовых данных только в одноразовой ВМ.
+sudo systemctl clean --what=state lsecd.service
+sudo test ! -e /var/lib/private/lsec/observations.db
 trap - EXIT
 cleanup
 test ! -e /run/lsec

@@ -10,6 +10,7 @@ jobs:
       - run: cargo test --locked --all-targets
       - run: cargo build --locked --release
       - run: python3 tests/socket_smoke.py target/release/lsecd
+      - run: python3 -I tests/observation_smoke.py target/release/lsecd
       - if: github.event_name == 'push' && github.ref == 'refs/heads/dot/production-foundation'
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}

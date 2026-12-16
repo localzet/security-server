@@ -85,7 +85,7 @@ pub fn snapshot() -> serde_json::Value {
     result
 }
 
-fn summary() -> [(Table, Coverage); 4] {
+pub fn summary() -> [(Table, Coverage); 4] {
     scan(Path::new("/proc/net"))
 }
 
