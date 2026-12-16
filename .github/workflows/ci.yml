@@ -7,5 +7,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: cargo test
-      - run: cargo build --release
+      - run: cargo test --locked --all-targets
+      - run: cargo build --locked --release
+      - run: python3 tests/socket_smoke.py target/release/lsecd
