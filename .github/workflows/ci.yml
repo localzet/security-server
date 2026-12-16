@@ -36,3 +36,24 @@ jobs:
           docker run --rm --cpus=1 --memory=1g --memory-swap=1g --pids-limit=128 \
             -v "$PWD:/src:ro" -w /src ${{ matrix.image }} \
             bash tests/deb-container.sh ${{ matrix.distro }}
+  tui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: localzet/Console
+          ref: 048807d553543c182debf20e0d921f517e31837a
+          path: vendor/Console
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, sockets, posix, pcntl
+          coverage: none
+      - run: php -l tui/client.php && php -l tui/lsec.php
+      - run: cargo build --locked
+      - run: python3 -I tests/tui_smoke.py target/debug/lsecd
