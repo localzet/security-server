@@ -1,3 +1,4 @@
+mod resources;
 use std::{io::{self, BufRead, BufReader, Write}, os::unix::{net::{UnixListener, UnixStream}, fs::PermissionsExt}, path::Path, time::{Duration, Instant}};
 use serde_json::{json, Value};
 
@@ -12,6 +13,7 @@ fn reply(line: &[u8], started: Instant) -> Value {
         return json!({"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Некорректный запрос"}});
     }
     match v["method"].as_str() {
+        Some("system.resources") => json!({"jsonrpc":"2.0","id":id,"result":resources::snapshot()}),
         Some("system.status") => json!({"jsonrpc":"2.0","id":id,"result":{"version":env!("CARGO_PKG_VERSION"),"uptime_seconds":started.elapsed().as_secs(),"monitoring":"not_implemented"}}),
         _ => json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Метод не найден"}}),
     }
