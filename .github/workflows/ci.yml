@@ -10,6 +10,10 @@ jobs:
       - run: cargo test --locked --all-targets
       - run: cargo build --locked --release
       - run: python3 tests/socket_smoke.py target/release/lsecd
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/dot/production-foundation'
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: bash tests/systemd-ci.sh
   deb:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
