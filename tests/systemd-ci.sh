@@ -51,6 +51,24 @@ else:
 PY
     test "$(sudo stat -c %a /run/lsec/lsecd.sock)" = 600
     test "$(stat -c %a /run/lsec)" = 700
+    # Проверяем ограничения ядра, а не только параметры юнита.
+    group=$(systemctl show -p ControlGroup --value lsecd.service)
+    [[ "$group" == /*/lsecd.service ]]
+    sudo grep -Fxq "0::$group" "/proc/$pid/cgroup"
+    cgroup="/sys/fs/cgroup$group"
+    test "$(cat "$cgroup/memory.high")" = 33554432
+    test "$(cat "$cgroup/memory.max")" = 67108864
+    test "$(cat "$cgroup/pids.max")" = 16
+    awk 'NF != 2 || $1 !~ /^[0-9]+$/ || $2 !~ /^[0-9]+$/ || $1 <= 0 || $1 * 10 != $2 { bad = 1 }
+         END { exit (NR != 1 || bad) }' "$cgroup/cpu.max"
+    sudo awk '
+        $1 == "NoNewPrivs:" { nnp = ($2 == 1) }
+        $1 == "Seccomp:" { seccomp = ($2 == 2) }
+        $1 == "CapEff:" { effective = ($2 ~ /^0+$/) }
+        $1 == "CapBnd:" { bounding = ($2 ~ /^0+$/) }
+        END { exit !(nnp && seccomp && effective && bounding) }
+    ' "/proc/$pid/status"
+    printf 'Проверены ограничения ядра для lsecd (%s, PID %s)\n' "$action" "$pid"
     systemctl show lsecd.service -p CPUUsageNSec -p MemoryCurrent -p MemoryPeak -p TasksCurrent
 done
 sudo systemctl stop lsecd.service
