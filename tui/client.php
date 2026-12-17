@@ -84,18 +84,36 @@ function resources(array $r): array
             'PSI за 10 с · CPU / память / I/O   '.implode('   ', $psi).' · '.$states[$r['pressure_state']]];
 }
 
-function processes(array $p): array
+// Сравниваем только два соседних снимка и тот же экземпляр процесса.
+function processTickRate(?int $before, int $current, int $elapsedNs): ?float
+{
+    if ($before === null || $current < $before || $elapsedNs < 500_000_000 || $elapsedNs > 10_000_000_000) {
+        return null;
+    }
+    return ($current - $before) * 1_000_000_000.0 / $elapsedNs;
+}
+
+function processes(array $p, array &$previous, int $now): array
 {
     valid(is_bool($p['truncated']) && is_array($p['rows']) && array_is_list($p['rows']) && count($p['rows']) <= 64);
     $lines = [];
+    $current = [];
+    $elapsed = $now - ($previous['at'] ?? $now);
     foreach ($p['rows'] as $row) {
         valid(is_string($row['name']) && strlen($row['name']) <= 256);
-        number($row['start_ticks']);
+        $pid = number($row['pid']);
+        $key = $pid.':'.number($row['start_ticks']);
+        valid(!isset($current[$key]));
+        $ticks = number($row['cpu_ticks']);
+        $rate = processTickRate($previous['ticks'][$key] ?? null, $ticks, $elapsed);
+        $current[$key] = $ticks;
         $name = preg_replace('/[^\p{L}\p{N}._+ -]/u', '?', $row['name']);
-        $lines[] = sprintf('%7d   %10d   %12d   %s', number($row['pid']),
-            number($row['rss_pages']), number($row['cpu_ticks']), mb_substr($name, 0, 32, 'UTF-8'));
+        $lines[] = sprintf('%7d   %10d   %12s   %s', $pid,
+            number($row['rss_pages']), $rate === null ? '—' : sprintf('%.1F', $rate),
+            mb_substr($name, 0, 32, 'UTF-8'));
     }
-    return ['PID       RSS (стр.)     CPU (тики)   Имя',
+    $previous = ['at' => $now, 'ticks' => $current];
+    return ['PID       RSS (стр.)    CPU (тиков/с)   Имя',
             'Строк '.count($lines).' · пропущено '.number($p['skipped']).($p['truncated'] ? ' · неполный снимок' : ''),
             $lines];
 }
@@ -148,7 +166,7 @@ function history(array $h, array &$recent): array
         ...array_values(array_reverse($recent))];
 }
 
-function snapshot(string $path, array &$recent): array
+function snapshot(string $path, array &$recent, array &$previousProcesses): array
 {
     $end = hrtime(true) + 900_000_000;
     $s = queryDaemon($path, 'system.status', $end);
@@ -156,7 +174,7 @@ function snapshot(string $path, array &$recent): array
     return [
         'status' => 'lsecd 0.1.0 · работает '.number($s['uptime_seconds']).' с · автореакция выкл.',
         'load' => resources(queryDaemon($path, 'system.resources', $end)),
-        'proc' => processes(queryDaemon($path, 'process.list', $end)),
+        'proc' => processes(queryDaemon($path, 'process.list', $end), $previousProcesses, hrtime(true)),
         'net' => network(queryDaemon($path, 'network.summary', $end)),
         'history' => history(queryDaemon($path, 'observation.summary', $end), $recent),
     ];

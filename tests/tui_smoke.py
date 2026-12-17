@@ -82,7 +82,7 @@ with tempfile.TemporaryDirectory() as root:
         try:
             expect("Состояние")
             os.write(master, b"2")
-            expect("CPU (тики)")
+            expect("CPU (тиков/с)")
             os.write(master, b"3")
             expect("снимки за сеанс")
             os.write(master, b"1")

@@ -64,6 +64,7 @@ function screen(Dashboard $ui, array $data, int $tab, int $page, int $w, int $h)
 $terminal = new Terminal();
 $ui = new Dashboard();
 $recent = [];
+$previousProcesses = [];
 $tab = 1;
 $page = $next = $last = $resize = 0;
 $stop = false;
@@ -99,10 +100,12 @@ try {
             // Ошибки структуры ответа никогда не выводят данные демона в терминал.
             set_error_handler(static function () { if (error_reporting() & E_WARNING) { throw new Incompatible(); } return true; }, E_WARNING);
             try {
-                $data = snapshot($path, $recent);
+                $data = snapshot($path, $recent, $previousProcesses);
             } catch (Offline) {
+                $previousProcesses = [];
                 $data = ['error'=>'Сокет недоступен или истекло время ожидания'];
             } catch (Incompatible|JsonException|TypeError) {
+                $previousProcesses = [];
                 $data = ['error'=>'Несовместимый ответ демона'];
             } finally {
                 restore_error_handler();
