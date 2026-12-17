@@ -25,4 +25,21 @@ expectRate(processes(frame(456, 1), $prev, 13_000_000_000), '—');
 expectRate(processes(frame(456, 31), $prev, 25_000_000_000), '—');
 processes(['truncated'=>false, 'skipped'=>0, 'rows'=>[]], $prev, 28_000_000_000);
 expectRate(processes(frame(456, 50), $prev, 31_000_000_000), '—');
-echo "CPU rate checks passed\n";
+$prev = [];
+$base = ['truncated'=>true, 'skipped'=>0, 'rows'=>[
+    ['pid'=>1, 'name'=>'rss-leader', 'start_ticks'=>2, 'cpu_ticks'=>10, 'rss_pages'=>1000],
+    ['pid'=>2, 'name'=>'burst', 'start_ticks'=>3, 'cpu_ticks'=>10, 'rss_pages'=>900],
+    ['pid'=>3, 'name'=>'steady', 'start_ticks'=>4, 'cpu_ticks'=>10, 'rss_pages'=>800],
+    ['pid'=>4, 'name'=>'new-process', 'start_ticks'=>5, 'cpu_ticks'=>10, 'rss_pages'=>700],
+]];
+processes($base, $prev, 1_000_000_000);
+$base['rows'][1]['cpu_ticks'] += 300;
+$base['rows'][2]['cpu_ticks'] += 300;
+$base['rows'][3]['start_ticks']++;
+[, , $rssRows, $cpuRows] = processes($base, $prev, 4_000_000_000);
+$names = static fn(array $lines): array => array_map(static fn(string $line): string => substr($line, strrpos($line, ' ') + 1), $lines);
+if ($names($rssRows) !== ['rss-leader', 'burst', 'steady', 'new-process'] ||
+    $names($cpuRows) !== ['burst', 'steady', 'rss-leader', 'new-process']) {
+    throw new RuntimeException('Unexpected process ordering');
+}
+echo "CPU rate and ordering checks passed\n";

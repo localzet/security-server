@@ -97,6 +97,7 @@ function processes(array $p, array &$previous, int $now): array
 {
     valid(is_bool($p['truncated']) && is_array($p['rows']) && array_is_list($p['rows']) && count($p['rows']) <= 64);
     $lines = [];
+    $rates = [];
     $current = [];
     $elapsed = $now - ($previous['at'] ?? $now);
     foreach ($p['rows'] as $row) {
@@ -107,15 +108,21 @@ function processes(array $p, array &$previous, int $now): array
         $ticks = number($row['cpu_ticks']);
         $rate = processTickRate($previous['ticks'][$key] ?? null, $ticks, $elapsed);
         $current[$key] = $ticks;
+        $rates[] = $rate;
         $name = preg_replace('/[^\p{L}\p{N}._+ -]/u', '?', $row['name']);
         $lines[] = sprintf('%7d   %10d   %12s   %s', $pid,
             number($row['rss_pages']), $rate === null ? '—' : sprintf('%.1F', $rate),
             mb_substr($name, 0, 32, 'UTF-8'));
     }
     $previous = ['at' => $now, 'ticks' => $current];
+    $order = array_keys($rates);
+    // Наблюдавшиеся процессы впереди; при равенстве сохраняем порядок RSS.
+    usort($order, static fn(int $a, int $b): int =>
+        (($rates[$b] ?? -1.0) <=> ($rates[$a] ?? -1.0)) ?: ($a <=> $b));
+    $cpuLines = array_map(static fn(int $i): string => $lines[$i], $order);
     return ['PID       RSS (стр.)    CPU (тиков/с)   Имя',
             'Строк '.count($lines).' · пропущено '.number($p['skipped']).($p['truncated'] ? ' · неполный снимок' : ''),
-            $lines];
+            $lines, $cpuLines];
 }
 
 function network(array $n): array

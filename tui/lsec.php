@@ -37,7 +37,7 @@ foreach ([
 }
 require __DIR__.'/client.php';
 
-function screen(Dashboard $ui, array $data, int $tab, int $page, int $w, int $h): array
+function screen(Dashboard $ui, array $data, int $tab, int $page, bool $cpuSort, int $w, int $h): array
 {
     $title = 'Localzet Security Server  /  только чтение';
     $footer = '1 Обзор   2 Процессы   3 История   R Обновить   Q Выход';
@@ -47,12 +47,14 @@ function screen(Dashboard $ui, array $data, int $tab, int $page, int $w, int $h)
     if (isset($data['error'])) {
         return $ui->render($title, [], ['Связь'=>[$data['error']]], $footer, $w, $h);
     }
-    [$header, $info, $rows] = $data['proc'];
+    [$header, $info, $rssRows, $cpuRows] = $data['proc'];
+    $rows = $cpuSort ? $cpuRows : $rssRows;
+    $sort = $cpuSort ? 'Сортировка: CPU' : 'Сортировка: RSS';
     $size = $h - 8;
     $pages = max(1, (int)ceil(count($rows) / $size));
     $index = $page % $pages;
     $sections = match ($tab) {
-        2 => ["Процессы · N далее · ".($index+1)."/$pages"=>[$info, $header,
+        2 => ["Процессы · $sort · S сменить · N далее · ".($index+1)."/$pages"=>[$info, $header,
             ...array_slice($rows, $index * $size, $size)]],
         3 => ['История · снимки за сеанс'=>array_slice($data['history'], 0, $h-5)],
         default => ['Состояние'=>[$data['status'], ...$data['load']],
@@ -66,6 +68,7 @@ $ui = new Dashboard();
 $recent = [];
 $previousProcesses = [];
 $tab = 1;
+$cpuSort = false;
 $page = $next = $last = $resize = 0;
 $stop = false;
 pcntl_async_signals(true);
@@ -87,6 +90,10 @@ try {
         foreach (str_split($keys) as $key) {
             if (in_array($key, ['1','2','3'], true)) {
                 $tab = (int)$key;
+                $page = 0;
+                $dirty = true;
+            } elseif ($key === 's' && $tab === 2) {
+                $cpuSort = !$cpuSort;
                 $page = 0;
                 $dirty = true;
             } elseif ($key === 'n' && $tab === 2) {
@@ -116,7 +123,7 @@ try {
         }
         if ($once) {
             foreach ([1,2,3] as $view) {
-                foreach (screen($ui, $data, $view, 0, 100, 24) as $line) {
+                foreach (screen($ui, $data, $view, 0, false, 100, 24) as $line) {
                     echo rtrim(localzet\Console\Tui\Utf8::clean($line)).PHP_EOL;
                 }
                 if (isset($data['error'])) {
@@ -132,7 +139,7 @@ try {
             $resize = $now + 1_000_000_000;
         }
         if ($dirty) {
-            $terminal->draw(screen($ui, $data, $tab, $page, ...$terminal->size()));
+            $terminal->draw(screen($ui, $data, $tab, $page, $cpuSort, ...$terminal->size()));
             $dirty = false;
         }
         usleep(50000);
