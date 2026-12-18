@@ -1,5 +1,22 @@
 use serde_json::{json, Value};
-use std::fs;
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+
+const MAX_PROC_TEXT: usize = 64 * 1024;
+
+fn bounded_text(mut input: impl Read) -> Option<String> {
+    let mut bytes = Vec::with_capacity(4096);
+    input.by_ref().take(MAX_PROC_TEXT as u64 + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() > MAX_PROC_TEXT {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn read_proc(path: impl AsRef<Path>) -> Option<String> {
+    bounded_text(File::open(path).ok()?)
+}
 
 // Отсутствие метрики не означает отсутствие давления.
 fn mem_kib(input: &str, key: &str) -> Option<u64> {
@@ -30,11 +47,11 @@ fn state(available: Option<u64>, memory_psi: Option<f64>) -> &'static str {
     }
 }
 pub fn snapshot() -> Value {
-    let mem = fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    let mem = read_proc("/proc/meminfo").unwrap_or_default();
     let available = mem_kib(&mem, "MemAvailable");
-    let psi = |name: &str, kind: &str| fs::read_to_string(format!("/proc/pressure/{name}")).ok().and_then(|s| pressure(&s, kind));
+    let psi = |name: &str, kind: &str| read_proc(format!("/proc/pressure/{name}")).and_then(|s| pressure(&s, kind));
     let memory = psi("memory", "some");
-    let own = fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let own = read_proc("/proc/self/status").unwrap_or_default();
     json!({
         "memory_total_kib": mem_kib(&mem, "MemTotal"),
         "memory_available_kib": available,
@@ -49,6 +66,25 @@ pub fn snapshot() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rejects_partial_oversized_and_invalid_utf8_resource_inputs() {
+        let full = vec![b'a'; MAX_PROC_TEXT];
+        assert_eq!(bounded_text(full.as_slice()).unwrap().len(), MAX_PROC_TEXT);
+        let oversized = vec![b'a'; MAX_PROC_TEXT + 1];
+        assert!(bounded_text(oversized.as_slice()).is_none());
+        assert!(bounded_text(&[0xff][..]).is_none());
+        let errored = std::io::repeat(b'a').take(14).chain(ErrorAfterPrefix);
+        assert!(bounded_text(errored).is_none());
+    }
+
+    struct ErrorAfterPrefix;
+
+    impl Read for ErrorAfterPrefix {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("synthetic read failure"))
+        }
+    }
+
     #[test] fn memory() {
         assert_eq!(mem_kib("MemAvailable: 123 kB\n", "MemAvailable"), Some(123));
         assert_eq!(mem_kib("", "MemAvailable"), None);
