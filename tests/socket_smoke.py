@@ -40,6 +40,7 @@ with tempfile.TemporaryDirectory(prefix="lsec-smoke-") as temp:
         stalled.connect(str(path))
         assert request("system.status")["result"]["automatic_response"] is False
         snapshot = request("process.list")["result"]
+        assert isinstance(snapshot["miner_name_matches"], int) and 0 <= snapshot["miner_name_matches"] <= 4096
         assert 0 < len(snapshot["rows"]) <= 64
         assert all(set(row) == {"pid", "name", "start_ticks", "cpu_ticks", "rss_pages"} for row in snapshot["rows"])
         assert request("network.summary", params={"pid": 1})["error"]["code"] == -32602

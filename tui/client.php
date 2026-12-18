@@ -119,9 +119,12 @@ function processes(array $p, array &$previous, int $now): array
     // Наблюдавшиеся процессы впереди; при равенстве сохраняем порядок RSS.
     usort($order, static fn(int $a, int $b): int =>
         (($rates[$b] ?? -1.0) <=> ($rates[$a] ?? -1.0)) ?: ($a <=> $b));
+    $minerNames = number($p['miner_name_matches'] ?? 0);
+    valid($minerNames <= 4096);
     $cpuLines = array_map(static fn(int $i): string => $lines[$i], $order);
     return ['PID       RSS (стр.)    CPU (тиков/с)   Имя',
-            'Строк '.count($lines).' · пропущено '.number($p['skipped']).($p['truncated'] ? ' · неполный снимок' : ''),
+            'Строк '.count($lines).' · пропущено '.number($p['skipped']).($p['truncated'] ? ' · неполный снимок' : '').
+            ($minerNames > 0 ? ' · имена для проверки: '.$minerNames : ''),
             $lines, $cpuLines];
 }
 

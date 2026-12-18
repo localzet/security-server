@@ -80,7 +80,12 @@ fn reply(line: &[u8], started: Instant) -> Option<Value> {
                         })
                     })
                     .collect();
-                json!({"rows": rows, "truncated": snapshot.truncated, "skipped": snapshot.skipped})
+                json!({
+                    "rows": rows,
+                    "truncated": snapshot.truncated,
+                    "skipped": snapshot.skipped,
+                    "miner_name_matches": snapshot.miner_name_matches,
+                })
             }
             Err(_) => return Some(error(id, -32001, "Снимок процессов недоступен")),
         },

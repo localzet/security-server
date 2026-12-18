@@ -29,6 +29,8 @@ pub struct Snapshot {
     pub truncated: bool,
     /// Числовые записи, которые исчезли, недоступны или не разобраны.
     pub skipped: usize,
+    /// Совпадения по имени до обрезки списка RSS; это сигнал, не диагноз.
+    pub miner_name_matches: usize,
 }
 
 pub fn snapshot() -> io::Result<Snapshot> {
@@ -40,6 +42,7 @@ fn scan(root: &Path, max_entries: usize, max_rows: usize) -> io::Result<Snapshot
     let mut rows = Vec::new();
     let mut truncated = false;
     let mut skipped = 0;
+    let mut miner_name_matches = 0;
     let mut stat = Vec::with_capacity(MAX_STAT_BYTES + 1);
     for _ in 0..max_entries {
         let Some(entry) = entries.next() else { break };
@@ -57,6 +60,9 @@ fn scan(root: &Path, max_entries: usize, max_rows: usize) -> io::Result<Snapshot
             skipped += 1;
             continue;
         };
+        if known_miner_name(&row.name) {
+            miner_name_matches += 1;
+        }
         // Память не зависит от числа процессов; не держим все строки до сортировки.
         let rank = |p: &Process| (p.rss_pages, p.cpu_ticks, std::cmp::Reverse(p.pid));
         let index = rows.partition_point(|current| rank(current) > rank(&row));
@@ -76,7 +82,12 @@ fn scan(root: &Path, max_entries: usize, max_rows: usize) -> io::Result<Snapshot
         rows,
         truncated,
         skipped,
+        miner_name_matches,
     })
+}
+
+fn known_miner_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case("xmrig") || name.eq_ignore_ascii_case("xmrig-notls")
 }
 
 fn parse_pid(value: &str) -> Option<u32> {
@@ -175,7 +186,9 @@ mod tests {
         for (pid, rss) in [(31, 5), (32, 500), (30, 5)] {
             let dir = root.0.join(pid.to_string());
             fs::create_dir(&dir).unwrap();
-            fs::write(dir.join("stat"), sample(pid, rss)).unwrap();
+            let stat = sample(pid, rss);
+            let stat = if pid == 31 { stat.replace("a ) b (\n\x1b", "XMRig") } else { stat };
+            fs::write(dir.join("stat"), stat).unwrap();
         }
         fs::create_dir(root.0.join("36")).unwrap(); // Процесс исчез до чтения stat.
         fs::write(root.0.join("other"), "not a process").unwrap();
@@ -185,12 +198,14 @@ mod tests {
             Snapshot {
                 rows: vec![],
                 truncated: true,
-                skipped: 0
+                skipped: 0,
+                miner_name_matches: 0,
             }
         );
         let capped = scan(&root.0, 8, 2).unwrap();
         assert!(capped.truncated);
         assert_eq!(capped.skipped, 1);
+        assert_eq!(capped.miner_name_matches, 1);
         assert_eq!(
             capped.rows.iter().map(|row| row.pid).collect::<Vec<_>>(),
             vec![32, 30]
@@ -198,6 +213,14 @@ mod tests {
         let all = scan(&root.0, 8, 8).unwrap();
         assert!(!all.truncated);
         assert_eq!(all.rows.len(), 3);
+    }
+
+    #[test]
+    fn matches_only_explicit_miner_names() {
+        assert!(known_miner_name("XMRig"));
+        assert!(known_miner_name("xmrig-notls"));
+        assert!(!known_miner_name("xmrig-helper"));
+        assert!(!known_miner_name("worker"));
     }
 
     #[test]
