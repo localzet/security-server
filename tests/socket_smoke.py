@@ -1,6 +1,7 @@
 """Проверка read-only IPC отдельного демона во временном закрытом каталоге."""
 import json
 from pathlib import Path
+import selectors
 import socket
 import stat
 import subprocess
@@ -43,6 +44,31 @@ with tempfile.TemporaryDirectory(prefix="lsec-smoke-") as temp:
         assert isinstance(snapshot["miner_name_matches"], int) and 0 <= snapshot["miner_name_matches"] <= 4096
         assert 0 < len(snapshot["rows"]) <= 64
         assert all(set(row) == {"pid", "name", "start_ticks", "cpu_ticks", "rss_pages"} for row in snapshot["rows"])
+        # Без бинарника майнера и нагрузки: тестовый дочерний Python-процесс
+        # выставляет только собственный comm и ждёт EOF от теста.
+        for marker, delta in (("lsec-ci-marker", 0), ("XMRig", 1)):
+            baseline = request("process.list")["result"]["miner_name_matches"]
+            with subprocess.Popen(
+                [
+                    sys.executable, "-I", "-c",
+                    "import sys; from pathlib import Path; "
+                    "Path('/proc/self/comm').write_text(sys.argv[1]); "
+                    "print('ready', flush=True); sys.stdin.buffer.read(1)",
+                    marker,
+                ],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            ) as fixture:
+                assert fixture.stdout is not None and fixture.stdin is not None
+                with selectors.DefaultSelector() as ready:
+                    ready.register(fixture.stdout, selectors.EVENT_READ)
+                    assert ready.select(timeout=3), "тестовый процесс не готов"
+                    assert fixture.stdout.readline(32) == b"ready\n"
+                observed = request("process.list")["result"]["miner_name_matches"]
+                assert observed == baseline + delta, (marker, baseline, observed)
+                assert request("system.status")["result"]["automatic_response"] is False
+                assert fixture.poll() is None, "наблюдение не должно останавливать процесс"
+            after = request("process.list")["result"]["miner_name_matches"]
+            assert after == baseline, (marker, baseline, after)
         assert request("network.summary", params={"pid": 1})["error"]["code"] == -32602
         tables = request("network.summary")["result"]
         assert set(tables) == {"tcp", "tcp6", "udp", "udp6"}
