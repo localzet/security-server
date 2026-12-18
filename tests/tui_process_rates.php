@@ -42,4 +42,23 @@ if ($names($rssRows) !== ['rss-leader', 'burst', 'steady', 'new-process'] ||
     $names($cpuRows) !== ['burst', 'steady', 'rss-leader', 'new-process']) {
     throw new RuntimeException('Unexpected process ordering');
 }
-echo "CPU rate and ordering checks passed\n";
+$prev = [];
+foreach ([[], ['miner_name_matches'=>0], ['miner_name_matches'=>2]] as $fields) {
+    $observed = processes(frame(123, 80) + $fields, $prev, 7_000_000_000);
+    $expected = ($fields['miner_name_matches'] ?? 0) > 0;
+    if (str_contains($observed[1], 'имена для проверки: 2') !== $expected) {
+        throw new RuntimeException('Unexpected passive match hint');
+    }
+}
+foreach ([-1, 4097, '2', null] as $invalid) {
+    $before = $prev;
+    try {
+        processes(frame(456, 400) + ['miner_name_matches'=>$invalid], $prev, 8_000_000_000);
+        throw new RuntimeException('Invalid passive match count accepted');
+    } catch (Incompatible) {
+        if ($prev !== $before) {
+            throw new RuntimeException('Rejected frame modified the CPU history');
+        }
+    }
+}
+echo "CPU rate, ordering and passive name hint checks passed\n";

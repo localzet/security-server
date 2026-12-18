@@ -96,6 +96,8 @@ function processTickRate(?int $before, int $current, int $elapsedNs): ?float
 function processes(array $p, array &$previous, int $now): array
 {
     valid(is_bool($p['truncated']) && is_array($p['rows']) && array_is_list($p['rows']) && count($p['rows']) <= 64);
+    // Проверяем счётчик до обновления предыдущего снимка CPU.
+    $minerNames = number(array_key_exists('miner_name_matches', $p) ? $p['miner_name_matches'] : 0, 4096);
     $lines = [];
     $rates = [];
     $current = [];
@@ -119,8 +121,6 @@ function processes(array $p, array &$previous, int $now): array
     // Наблюдавшиеся процессы впереди; при равенстве сохраняем порядок RSS.
     usort($order, static fn(int $a, int $b): int =>
         (($rates[$b] ?? -1.0) <=> ($rates[$a] ?? -1.0)) ?: ($a <=> $b));
-    $minerNames = number($p['miner_name_matches'] ?? 0);
-    valid($minerNames <= 4096);
     $cpuLines = array_map(static fn(int $i): string => $lines[$i], $order);
     return ['PID       RSS (стр.)    CPU (тиков/с)   Имя',
             'Строк '.count($lines).' · пропущено '.number($p['skipped']).($p['truncated'] ? ' · неполный снимок' : '').
