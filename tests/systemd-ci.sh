@@ -72,7 +72,25 @@ PY
     systemctl show lsecd.service -p CPUUsageNSec -p MemoryCurrent -p MemoryPeak -p TasksCurrent
 done
 sudo systemctl stop lsecd.service
-sudo test -f /var/lib/lsec/observations.db
+state_db=/var/lib/private/lsec/observations.db
+sudo test -f "$state_db"
+db_hash=$(sudo sha256sum -- "$state_db")
+# Проверяем, что удаление пакета и переустановка не меняют историю.
+cleanup
+sudo test -f "$state_db"
+test "$(sudo sha256sum -- "$state_db")" = "$db_hash"
+test ! -e /run/lsec
+test ! -e /usr/sbin/lsecd
+sudo dpkg -i "$deb"
+sudo systemctl daemon-reload
+test "$(systemctl is-enabled lsecd.service || true)" = disabled
+test "$(systemctl is-active lsecd.service || true)" = inactive
+test "$(sudo sha256sum -- "$state_db")" = "$db_hash"
+sudo systemctl start lsecd.service
+samples=$((samples+1))
+sudo python3 -I tests/observation_smoke.py --systemd "$samples"
+sudo systemctl stop lsecd.service
+printf 'Переустановка сохранила историю и не запустила службу автоматически\n'
 # Явная очистка тестовых данных только в одноразовой ВМ.
 sudo systemctl clean --what=state lsecd.service
 sudo test ! -e /var/lib/private/lsec/observations.db
