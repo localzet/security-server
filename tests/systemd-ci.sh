@@ -51,6 +51,28 @@ else:
 PY
     test "$(sudo stat -c %a /run/lsec/lsecd.sock)" = 600
     test "$(stat -c %a /run/lsec)" = 700
+    # Проверяем отказ доступа для постороннего пользователя, не только режимы файлов.
+    sudo -u nobody -- python3 -I - <<'PY'
+import os
+import socket
+
+assert os.geteuid() != 0
+with socket.socket(socket.AF_UNIX) as client:
+    client.settimeout(3)
+    try:
+        client.connect("/run/lsec/lsecd.sock")
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError("Посторонний пользователь подключился к сокету")
+
+try:
+    with open("/var/lib/lsec/observations.db", "rb"):
+        raise AssertionError("Посторонний пользователь открыл базу наблюдений")
+except PermissionError:
+    pass
+PY
+    printf 'Проверен отказ доступа постороннему пользователю (%s)\n' "$action"
     # Проверяем ограничения ядра, а не только параметры юнита.
     group=$(systemctl show -p ControlGroup --value lsecd.service)
     [[ "$group" == /*/lsecd.service ]]
