@@ -1,4 +1,5 @@
 """Воспроизводимый smoke-бенчмарк демона с настоящим Unix IPC и SQLite."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -72,18 +73,29 @@ def run(binary):
             baseline = cpu_ticks(daemon.pid)
             next_tick = start
             last = first
-            while time.monotonic() - start < PERIOD_SECONDS:
-                for method in METHODS:
-                    before = time.monotonic()
-                    result = request(path, method)
-                    timestamps[method].append((time.monotonic() - before) * 1000)
-                    if method == "observation.summary":
-                        assert result["status"] in ("ok", "partial"), result
-                        last = result
-                    elif method == "system.status":
-                        assert result["automatic_response"] is False
-                next_tick = max(next_tick + 1, time.monotonic() + 0.1)
-                time.sleep(max(0, next_tick - time.monotonic()))
+            # Второй клиент имитирует опрос TUI, не запуская сам PHP-клиент.
+            concurrent_ms = []
+
+            def poll_resources():
+                before = time.monotonic()
+                request(path, "system.resources")
+                return (time.monotonic() - before) * 1000
+
+            with ThreadPoolExecutor(max_workers=1) as peer:
+                while time.monotonic() - start < PERIOD_SECONDS:
+                    background = peer.submit(poll_resources)
+                    for method in METHODS:
+                        before = time.monotonic()
+                        result = request(path, method)
+                        timestamps[method].append((time.monotonic() - before) * 1000)
+                        if method == "observation.summary":
+                            assert result["status"] in ("ok", "partial"), result
+                            last = result
+                        elif method == "system.status":
+                            assert result["automatic_response"] is False
+                    concurrent_ms.append(background.result(timeout=4))
+                    next_tick = max(next_tick + 1, time.monotonic() + 0.1)
+                    time.sleep(max(0, next_tick - time.monotonic()))
 
             elapsed = time.monotonic() - start
             consumption = ((cpu_ticks(daemon.pid) - baseline) * 100
@@ -94,6 +106,11 @@ def run(binary):
                 "daemon_cpu_percent_of_one_core": round(consumption, 3),
                 "daemon_peak_rss_kib": rss,
                 "retained_sqlite_samples": last["retained"],
+                "parallel_resources": {
+                    "requests": len(concurrent_ms),
+                    "median_ms": round(statistics.median(concurrent_ms), 3),
+                    "p95_ms": round(sorted(concurrent_ms)[(95 * len(concurrent_ms) + 99) // 100 - 1], 3),
+                },
                 "ipc": {
                     method: {
                         "requests": len(values),
@@ -105,6 +122,7 @@ def run(binary):
             }
             print(json.dumps(report, ensure_ascii=False), flush=True)
             assert min(map(len, timestamps.values())) >= 60, "Недостаточно запросов для сравнения"
+            assert len(concurrent_ms) >= 60, "Недостаточно запросов параллельного клиента"
             assert last["retained"] >= 2, "Не подтверждён периодический снимок SQLite"
             assert rss <= LIMIT_RSS_KIB, report
             assert consumption <= LIMIT_CPU_PERCENT_OF_ONE_CORE, report
