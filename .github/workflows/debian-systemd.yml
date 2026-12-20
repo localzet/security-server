@@ -1,0 +1,27 @@
+name: Debian guest systemd
+on:
+  push:
+    branches: [dot/production-foundation]
+permissions:
+  contents: read
+jobs:
+  bookworm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends debootstrap debian-archive-keyring qemu-system-x86
+      - env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: bash tests/debian-guest-ci.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: debian-guest-serial
+          path: ${{ runner.temp }}/lsec-debian-guest-serial.log
+          if-no-files-found: ignore
+          retention-days: 7
