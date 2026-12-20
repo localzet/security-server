@@ -120,6 +120,7 @@ else:
 
         # Имитируем откат на демон, не знающий формат следующей версии.
         # Отказ хранилища не должен затирать базу или отключать IPC демона.
+        supported_backup = db.read_bytes()
         with sqlite3.connect(db) as conn:
             conn.execute("PRAGMA user_version=99")
         conn.close()
@@ -138,3 +139,21 @@ else:
             assert conn.execute("PRAGMA user_version").fetchone() == (99,)
         conn.close()
         print("Unsupported SQLite schema preserved byte-for-byte; daemon IPC remained available")
+
+        # Восстановление копии при остановленной службе возвращает историю.
+        db.write_bytes(supported_backup)
+        path = Path(root) / "restored-schema.sock"
+        service = subprocess.Popen([sys.argv[1], str(path)], env=env)
+        try:
+            check(path, 5)
+        finally:
+            service.terminate()
+            service.wait(timeout=5)
+        with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as conn:
+            assert conn.execute("PRAGMA quick_check").fetchone() == ("ok",)
+            assert conn.execute("PRAGMA user_version").fetchone() == (2,)
+            assert conn.execute(
+                "SELECT id, observed_at, tcp, udp, partial FROM samples WHERE id IN (17,18) ORDER BY id"
+            ).fetchall() == [(17, 100, 4, None, 1), (18, 110, None, 7, 1)]
+        conn.close()
+        print("Restored SQLite backup retained history and accepted a new sample")
