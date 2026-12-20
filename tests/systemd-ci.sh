@@ -15,8 +15,22 @@ cleanup() {
     sudo dpkg --purge lsecd-internal
     sudo systemctl daemon-reload
 }
+# Отдельный обработчик на случай сбоя установки или проверки:
+# runner изначально чистый, но dpkg мог распаковать пакет частично.
+cleanup_on_exit() {
+    local rc=$?
+    trap - EXIT
+    if (( rc == 0 )); then
+        cleanup
+    else
+        sudo systemctl stop lsecd.service || true
+        sudo dpkg --purge lsecd-internal || true
+        sudo systemctl daemon-reload || true
+        exit "$rc"
+    fi
+}
+trap cleanup_on_exit EXIT
 sudo dpkg -i "$deb"
-trap cleanup EXIT
 sudo systemctl daemon-reload
 test "$(systemctl is-enabled lsecd.service || true)" = disabled
 test "$(systemctl is-active lsecd.service || true)" = inactive
@@ -93,7 +107,11 @@ PY
     printf 'Проверены ограничения ядра для lsecd (%s, PID %s)\n' "$action" "$pid"
     systemctl show lsecd.service -p CPUUsageNSec -p MemoryCurrent -p MemoryPeak -p TasksCurrent
 done
+# Остановка должна закрыть IPC, но не удалять историю.
 sudo systemctl stop lsecd.service
+test "$(systemctl is-active lsecd.service || true)" = inactive
+test "$(systemctl show -p MainPID --value lsecd.service)" = 0
+test ! -e /run/lsec/lsecd.sock && test ! -L /run/lsec/lsecd.sock
 state_db=/var/lib/private/lsec/observations.db
 sudo test -f "$state_db"
 db_hash=$(sudo sha256sum -- "$state_db")
