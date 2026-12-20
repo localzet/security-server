@@ -111,7 +111,8 @@ done
 sudo systemctl stop lsecd.service
 test "$(systemctl is-active lsecd.service || true)" = inactive
 test "$(systemctl show -p MainPID --value lsecd.service)" = 0
-test ! -e /run/lsec/lsecd.sock && test ! -L /run/lsec/lsecd.sock
+test ! -e /run/lsec/lsecd.sock
+test ! -L /run/lsec/lsecd.sock
 state_db=/var/lib/private/lsec/observations.db
 sudo test -f "$state_db"
 db_hash=$(sudo sha256sum -- "$state_db")
