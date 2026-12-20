@@ -25,13 +25,21 @@ trap 'systemctl --no-block poweroff' EXIT
 [[ "$(cat /proc/1/comm)" == systemd && "$(stat -fc %T /sys/fs/cgroup)" == cgroup2fs ]]
 printf 'Guest identity: %s %s; %s; PID 1=%s\n' "$ID" "$VERSION_CODENAME" "$(uname -r)" "$(cat /proc/1/comm)"
 cd /opt/lsec
-export GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted RUNNER_TEMP=/tmp
-bash tests/systemd-ci.sh
-echo LSEC_DEBIAN_GUEST_SYSTEMD_OK
+export GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted RUNNER_TEMP=/tmp LC_ALL=C
+# Привязываем имя одноразовой ВМ к loopback, сеть остаётся отключённой.
+printf '127.0.1.1 %s\n' "$(hostname)" >> /etc/hosts
+# Только синтетическая проверка: фиксируем номер упавшей строки без дампа окружения.
+if bash -E -c 'trap '"'"'rc=$?; printf "LSEC_DEBIAN_LIFECYCLE_FAIL line=%s rc=%s\n" "$LINENO" "$rc" >&2'"'"' ERR; source tests/systemd-ci.sh'; then
+    echo LSEC_DEBIAN_GUEST_SYSTEMD_OK
+else
+    exit 1
+fi
 GUEST
 sudo tee "$guest/etc/systemd/system/lsec-guest-test.service" >/dev/null <<'UNIT'
 [Unit]
 After=local-fs.target systemd-tmpfiles-setup.service
+Conflicts=serial-getty@ttyS0.service
+Before=serial-getty@ttyS0.service
 [Service]
 Type=oneshot
 ExecStart=/bin/bash /opt/lsec/guest-run.sh
