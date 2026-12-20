@@ -78,3 +78,42 @@ else:
                 conn.close()
             else:
                 assert db.read_bytes() == b"broken"
+
+    # Реальный запуск демона с синтетическим хранилищем предыдущей схемы.
+    # Не путать с обновлением DEB или проверкой Debian systemd.
+    with tempfile.TemporaryDirectory(prefix="lsec-v1-migration-") as root:
+        state = Path(root) / "state"
+        state.mkdir(mode=0o700)
+        db = state / "observations.db"
+        with sqlite3.connect(db) as conn:
+            conn.executescript("""
+                CREATE TABLE samples(
+                    id INTEGER PRIMARY KEY,
+                    observed_at INTEGER NOT NULL,
+                    tcp INTEGER CHECK(tcp BETWEEN 0 AND 1024),
+                    udp INTEGER CHECK(udp BETWEEN 0 AND 1024)
+                ) STRICT;
+                PRAGMA user_version=1;
+                INSERT INTO samples VALUES(17, 100, 4, NULL);
+                INSERT INTO samples VALUES(18, 110, NULL, 7);
+            """)
+        conn.close()
+        db.chmod(0o600)
+        env = dict(os.environ, STATE_DIRECTORY=str(state))
+        for expected in (3, 4):
+            path = Path(root) / f"migration-{expected}.sock"
+            service = subprocess.Popen([sys.argv[1], str(path)], env=env)
+            try:
+                check(path, expected)
+            finally:
+                service.terminate()
+                service.wait(timeout=5)
+            with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as conn:
+                assert conn.execute("PRAGMA quick_check").fetchone() == ("ok",)
+                assert conn.execute("PRAGMA user_version").fetchone() == (2,)
+                assert conn.execute(
+                    "SELECT id, observed_at, tcp, udp, partial FROM samples WHERE id IN (17,18) ORDER BY id"
+                ).fetchall() == [(17, 100, 4, None, 1), (18, 110, None, 7, 1)]
+                assert conn.execute("SELECT count(*) FROM samples").fetchone() == (expected,)
+            conn.close()
+        print("SQLite v1 migration preserved historic rows over two daemon starts")
