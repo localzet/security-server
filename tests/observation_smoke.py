@@ -117,3 +117,24 @@ else:
                 assert conn.execute("SELECT count(*) FROM samples").fetchone() == (expected,)
             conn.close()
         print("SQLite v1 migration preserved historic rows over two daemon starts")
+
+        # Имитируем откат на демон, не знающий формат следующей версии.
+        # Отказ хранилища не должен затирать базу или отключать IPC демона.
+        with sqlite3.connect(db) as conn:
+            conn.execute("PRAGMA user_version=99")
+        conn.close()
+        before = db.read_bytes()
+        path = Path(root) / "future-schema.sock"
+        service = subprocess.Popen([sys.argv[1], str(path)], env=env)
+        try:
+            check(path, "unavailable")
+            assert db.read_bytes() == before
+            assert not db.with_name("observations.db-journal").exists()
+        finally:
+            service.terminate()
+            service.wait(timeout=5)
+        assert db.read_bytes() == before
+        with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as conn:
+            assert conn.execute("PRAGMA user_version").fetchone() == (99,)
+        conn.close()
+        print("Unsupported SQLite schema preserved byte-for-byte; daemon IPC remained available")
