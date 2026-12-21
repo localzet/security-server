@@ -10,7 +10,7 @@ docker run --rm --cpus=2 --memory=3g -v "$PWD:/src:ro" -v "$work/build:/build" \
     -e CARGO_TARGET_DIR=/build -w /src rust:1-bookworm cargo build --locked --release
 sudo debootstrap --arch=amd64 --variant=minbase --force-check-gpg \
     --keyring=/usr/share/keyrings/debian-archive-keyring.gpg \
-    --include=ca-certificates,linux-image-amd64,systemd-sysv,python3,sudo,dpkg-dev,binutils \
+    --include=ca-certificates,linux-image-amd64,systemd-sysv,dbus,python3,sudo,dpkg-dev,binutils \
     bookworm "$guest" https://deb.debian.org/debian
 sudo install -D -m 0755 "$work/build/release/lsecd" "$guest/opt/lsec/target/release/lsecd"
 for path in tests/systemd-ci.sh tests/observation_smoke.py packaging/deb/build-fixture.sh packaging/deb/inspect-fixture.sh packaging/deb/README.md packaging/systemd/lsecd.service; do
@@ -24,6 +24,12 @@ trap 'systemctl --no-block poweroff' EXIT
 [[ $ID == debian && $VERSION_CODENAME == bookworm ]]
 [[ "$(cat /proc/1/comm)" == systemd && "$(stat -fc %T /sys/fs/cgroup)" == cgroup2fs ]]
 printf 'Guest identity: %s %s; %s; PID 1=%s\n' "$ID" "$VERSION_CODENAME" "$(uname -r)" "$(cat /proc/1/comm)"
+# systemctl clean использует системную шину; minbase не гарантирует её наличие.
+systemctl start dbus.socket
+if [[ ! -S /run/dbus/system_bus_socket ]]; then
+    echo LSEC_DEBIAN_GUEST_SYSTEM_BUS_MISSING >&2
+    exit 1
+fi
 cd /opt/lsec
 export GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted RUNNER_TEMP=/tmp LC_ALL=C
 # Привязываем имя одноразовой ВМ к loopback, сеть остаётся отключённой.
