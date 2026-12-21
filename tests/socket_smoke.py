@@ -46,7 +46,14 @@ with tempfile.TemporaryDirectory(prefix="lsec-smoke-") as temp:
         assert all(set(row) == {"pid", "name", "start_ticks", "cpu_ticks", "rss_pages"} for row in snapshot["rows"])
         # Без бинарника майнера и нагрузки: тестовый дочерний Python-процесс
         # выставляет только собственный comm и ждёт EOF от теста.
-        for marker, delta in (("lsec-ci-marker", 0), ("XMRig", 1)):
+        for marker, delta in (
+            ("lsec-ci-marker", 0),
+            ("xmrig-helper", 0),
+            ("not-xmrig", 0),
+            ("xmrig-notls-old", 0),
+            ("XMRig", 1),
+            ("XMRig-NoTLS", 1),
+        ):
             baseline = request("process.list")["result"]["miner_name_matches"]
             with subprocess.Popen(
                 [
@@ -66,7 +73,10 @@ with tempfile.TemporaryDirectory(prefix="lsec-smoke-") as temp:
                 observed = request("process.list")["result"]["miner_name_matches"]
                 assert observed == baseline + delta, (marker, baseline, observed)
                 assert request("system.status")["result"]["automatic_response"] is False
-                assert fixture.poll() is None, "наблюдение не должно останавливать процесс"
+                if delta:
+                    denial = request("response.execute", params={"pid": fixture.pid})
+                    assert denial["error"]["code"] == -32601
+                assert fixture.poll() is None, "демон не должен останавливать процесс"
             after = request("process.list")["result"]["miner_name_matches"]
             assert after == baseline, (marker, baseline, after)
         assert request("network.summary", params={"pid": 1})["error"]["code"] == -32602
