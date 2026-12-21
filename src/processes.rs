@@ -1,8 +1,10 @@
 //! Ограниченный снимок локальных процессов из procfs, без доступа к argv и окружению.
 
+use lsecd::ProcessCpuSample;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::Path;
+use std::time::Instant;
 
 const MAX_ENTRIES: usize = 4096;
 const MAX_ROWS: usize = 64;
@@ -44,6 +46,8 @@ fn scan(root: &Path, max_entries: usize, max_rows: usize) -> io::Result<Snapshot
     let mut skipped = 0;
     let mut miner_name_matches = 0;
     let mut stat = Vec::with_capacity(MAX_STAT_BYTES + 1);
+    // Время начала прохода общее для строк одного снимка RSS.
+    let observed_at = Instant::now();
     for _ in 0..max_entries {
         let Some(entry) = entries.next() else { break };
         let entry = entry?;
@@ -56,7 +60,7 @@ fn scan(root: &Path, max_entries: usize, max_rows: usize) -> io::Result<Snapshot
             file.take((MAX_STAT_BYTES + 1) as u64)
                 .read_to_end(&mut stat)
         });
-        let Some(row) = result.ok().and_then(|_| parse_stat(pid, &stat)) else {
+        let Some(row) = result.ok().and_then(|_| parse_stat(pid, &stat, observed_at)) else {
             skipped += 1;
             continue;
         };
@@ -97,7 +101,7 @@ fn parse_pid(value: &str) -> Option<u32> {
     value.parse().ok()
 }
 
-fn parse_stat(expected_pid: u32, bytes: &[u8]) -> Option<Process> {
+fn parse_stat(expected_pid: u32, bytes: &[u8], observed_at: Instant) -> Option<Process> {
     if bytes.len() > MAX_STAT_BYTES || !bytes.ends_with(b"\n") {
         return None;
     }
@@ -110,6 +114,7 @@ fn parse_stat(expected_pid: u32, bytes: &[u8]) -> Option<Process> {
     if pid != expected_pid {
         return None;
     }
+    let sample = ProcessCpuSample::from_linux_stat(pid, bytes, observed_at)?;
     let comm = bytes.get(open + 1..close)?;
     let name = String::from_utf8_lossy(comm)
         .chars()
@@ -122,20 +127,13 @@ fn parse_stat(expected_pid: u32, bytes: &[u8]) -> Option<Process> {
         })
         .collect();
     let tail = std::str::from_utf8(bytes.get(close + 1..)?.strip_prefix(b" ")?).ok()?;
-    let mut fields = tail.split_ascii_whitespace();
-    let state = fields.next()?;
-    if state.len() != 1 || !state.as_bytes()[0].is_ascii_alphabetic() {
-        return None;
-    }
-    let user_ticks = fields.nth(10)?.parse::<u64>().ok()?;
-    let kernel_ticks = fields.next()?.parse::<u64>().ok()?;
-    let start_ticks = fields.nth(6)?.parse::<u64>().ok()?;
-    let rss_pages = fields.nth(1)?.parse::<i64>().ok()?.try_into().ok()?;
+    // Хвост начинается с поля 3 (state), RSS — поле 24.
+    let rss_pages = tail.split_ascii_whitespace().nth(21)?.parse::<i64>().ok()?.try_into().ok()?;
     Some(Process {
         pid,
         name,
-        start_ticks,
-        cpu_ticks: user_ticks.checked_add(kernel_ticks)?,
+        start_ticks: sample.start_ticks,
+        cpu_ticks: sample.cpu_ticks,
         rss_pages,
     })
 }
@@ -144,13 +142,17 @@ fn parse_stat(expected_pid: u32, bytes: &[u8]) -> Option<Process> {
 mod tests {
     use super::*;
 
+    fn parse_row(pid: u32, bytes: &[u8]) -> Option<Process> {
+        parse_stat(pid, bytes, Instant::now())
+    }
+
     fn sample(pid: u32, rss: i64) -> String {
         format!("{pid} (a ) b (\n\x1b) S 1 2 3 4 5 6 7 8 9 10 41 2 13 14 15 16 17 18 1234 20 {rss} 22\n")
     }
 
     #[test]
     fn parses_comm_and_stable_identity() {
-        let row = parse_stat(42, sample(42, 37).as_bytes()).unwrap();
+        let row = parse_row(42, sample(42, 37).as_bytes()).unwrap();
         assert_eq!(
             (row.pid, row.cpu_ticks, row.start_ticks, row.rss_pages),
             (42, 43, 1234, 37)
@@ -161,11 +163,11 @@ mod tests {
     #[test]
     fn rejects_partial_mismatched_and_excessive_records() {
         let sample = sample(42, 37);
-        assert!(parse_stat(41, sample.as_bytes()).is_none());
-        assert!(parse_stat(42, sample.trim_end().as_bytes()).is_none());
-        assert!(parse_stat(42, &[b'x'; MAX_STAT_BYTES + 1]).is_none());
-        assert!(parse_stat(42, b"42 (a) S 1\n").is_none());
-        assert!(parse_stat(
+        assert!(parse_row(41, sample.as_bytes()).is_none());
+        assert!(parse_row(42, sample.trim_end().as_bytes()).is_none());
+        assert!(parse_row(42, &[b'x'; MAX_STAT_BYTES + 1]).is_none());
+        assert!(parse_row(42, b"42 (a) S 1\n").is_none());
+        assert!(parse_row(
             42,
             b"42 (x) S 1 2 3 4 5 6 7 8 9 10 41 2 13 14 15 16 17 18 1234 20 -1\n"
         )
@@ -227,7 +229,7 @@ mod tests {
     fn live_procfs_has_current_process() {
         let pid = std::process::id();
         let stat = fs::read(format!("/proc/{pid}/stat")).unwrap();
-        assert_eq!(parse_stat(pid, &stat).unwrap().pid, pid);
+        assert_eq!(parse_row(pid, &stat).unwrap().pid, pid);
         assert!(snapshot().unwrap().rows.len() <= MAX_ROWS);
     }
 }
