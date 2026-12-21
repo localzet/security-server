@@ -87,6 +87,35 @@ impl ProcessCpuDelta {
     }
 }
 
+const MAX_CPU_SNAPSHOT_ROWS: usize = 64;
+
+/// Сопоставляет две ограниченные выборки, отбрасывая исчезнувшие,
+/// повторно использованные и неоднозначные PID. Отсутствие результата
+/// не означает нулевую нагрузку и не является классификацией процесса.
+pub fn compare_cpu_snapshots(
+    previous: &[ProcessCpuSample],
+    current: &[ProcessCpuSample],
+) -> Option<Vec<(u32, ProcessCpuDelta)>> {
+    if previous.len() > MAX_CPU_SNAPSHOT_ROWS || current.len() > MAX_CPU_SNAPSHOT_ROWS {
+        return None;
+    }
+    let mut deltas = Vec::with_capacity(previous.len().min(current.len()));
+    for next in current {
+        if current.iter().filter(|row| row.pid == next.pid).take(2).count() != 1 {
+            continue;
+        }
+        let mut matches = previous.iter().filter(|row| row.pid == next.pid);
+        let Some(old) = matches.next() else { continue };
+        if matches.next().is_some() {
+            continue;
+        }
+        if let Some(delta) = old.delta_to(*next) {
+            deltas.push((next.pid, delta));
+        }
+    }
+    Some(deltas)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,6 +138,25 @@ mod tests {
         assert!(ProcessCpuSample::from_linux_stat(42, signed, now).is_none());
         let overflow = b"42 (name) S 1 2 3 4 5 6 7 8 9 10 18446744073709551615 1 13 14 15 16 17 18 12345";
         assert!(ProcessCpuSample::from_linux_stat(42, overflow, now).is_none());
+    }
+
+    #[test]
+    fn pairs_bounded_snapshots_without_assuming_missing_pids_are_idle() {
+        let t = Instant::now();
+        let mk = |pid, start_ticks, cpu_ticks, observed_at| ProcessCpuSample {
+            pid, start_ticks, cpu_ticks, observed_at,
+        };
+        let later = t + Duration::from_secs(2);
+        let prev = [mk(1, 10, 5, t), mk(2, 20, 6, t), mk(3, 30, 8, t),
+                    mk(4, 40, 4, t), mk(4, 41, 4, t)];
+        let next = [mk(1, 10, 7, later), mk(2, 21, 100, later), mk(5, 50, 9, later),
+                    mk(4, 40, 9, later)];
+        assert_eq!(
+            compare_cpu_snapshots(&prev, &next).unwrap(),
+            vec![(1, ProcessCpuDelta { elapsed: Duration::from_secs(2), ticks: 2 })]
+        );
+        assert!(compare_cpu_snapshots(&prev, &[next[0], next[0]]).unwrap().is_empty());
+        assert!(compare_cpu_snapshots(&[prev[0]; MAX_CPU_SNAPSHOT_ROWS + 1], &next).is_none());
     }
 
     #[test]
