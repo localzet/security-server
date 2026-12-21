@@ -19,6 +19,45 @@ pub struct ProcessCpuDelta {
 }
 
 impl ProcessCpuSample {
+    /// Разбирает поля 14, 15 и 22 из одного снимка Linux /proc/<pid>/stat.
+    /// Имя процесса может содержать скобки и пробелы; его не анализируем.
+    pub fn from_linux_stat(pid: u32, line: &[u8], observed_at: Instant) -> Option<Self> {
+        let open = line.iter().position(|&b| b == b'(')?;
+        let close = line.iter().rposition(|&b| b == b')')?;
+        if close <= open || open == 0 || line[open - 1] != b' '
+            || line.get(close + 1) != Some(&b' ')
+        {
+            return None;
+        }
+        let prefix = std::str::from_utf8(&line[..open - 1]).ok()?;
+        if pid == 0 || prefix.parse::<u32>().ok()? != pid {
+            return None;
+        }
+        let tail = std::str::from_utf8(&line[close + 2..]).ok()?;
+        let mut fields = tail.split_ascii_whitespace();
+        let state = fields.next()?.as_bytes();
+        if state.len() != 1 || !state[0].is_ascii_alphabetic() {
+            return None;
+        }
+        let mut utime = None::<u64>;
+        let mut stime = None::<u64>;
+        let mut start = None::<u64>;
+        for (index, field) in fields.take(19).enumerate() {
+            match index + 4 {
+                14 => utime = Some(field.parse().ok()?),
+                15 => stime = Some(field.parse().ok()?),
+                22 => start = Some(field.parse().ok()?),
+                _ => {}
+            }
+        }
+        Some(Self {
+            pid,
+            start_ticks: start?,
+            cpu_ticks: utime?.checked_add(stime?)?,
+            observed_at,
+        })
+    }
+
     /// Не сравнивает разные процессы и не трактует отброшенные значения как ноль.
     pub fn delta_to(self, next: Self) -> Option<ProcessCpuDelta> {
         if self.pid != next.pid || self.start_ticks != next.start_ticks {
@@ -51,6 +90,26 @@ impl ProcessCpuDelta {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_linux_stat_identity_and_cpu_despite_delimiters_in_comm() {
+        let now = Instant::now();
+        let data = b"42 (worker ) (odd) R 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 12345 0 0";
+        let sample = ProcessCpuSample::from_linux_stat(42, data, now).unwrap();
+        assert_eq!((sample.pid, sample.start_ticks, sample.cpu_ticks), (42, 12345, 23));
+        assert_eq!(sample.observed_at, now);
+        assert!(ProcessCpuSample::from_linux_stat(41, data, now).is_none());
+    }
+
+    #[test]
+    fn rejects_truncated_and_unmeasurable_stat_samples() {
+        let now = Instant::now();
+        assert!(ProcessCpuSample::from_linux_stat(42, b"42 (name) S 1 2 3", now).is_none());
+        let signed = b"42 (name) S 1 2 3 4 5 6 7 8 9 10 -11 12 13 14 15 16 17 18 12345";
+        assert!(ProcessCpuSample::from_linux_stat(42, signed, now).is_none());
+        let overflow = b"42 (name) S 1 2 3 4 5 6 7 8 9 10 18446744073709551615 1 13 14 15 16 17 18 12345";
+        assert!(ProcessCpuSample::from_linux_stat(42, overflow, now).is_none());
+    }
 
     #[test]
     fn compares_cpu_counters_over_monotonic_time() {
